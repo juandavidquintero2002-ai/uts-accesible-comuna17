@@ -2,8 +2,10 @@ const API_URL = (window.location.hostname === "localhost" || window.location.hos
     ? "http://127.0.0.1:8000"
     : "https://uts-accesible-api.onrender.com";
 
-// Centrado inicial en el sector UTS / Ciudadela Real de Minas (Comuna 17, Bucaramanga)
-const mapa = L.map("mapa").setView([7.1065, -73.1215], 16);
+// Coordenada de respaldo sector UTS / Comuna 17 si el GPS no está disponible
+const FALLBACK_UTS = { lat: 7.1065, lng: -73.1215 };
+
+const mapa = L.map("mapa").setView([FALLBACK_UTS.lat, FALLBACK_UTS.lng], 16);
 
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
@@ -16,7 +18,6 @@ let marcadorDestino = null;
 let lineaRuta = null;
 let puntoOrigen = null;
 let puntoDestino = null;
-let objetivoClicRuta = "origen"; // "origen" o "destino"
 let reportesActuales = [];
 
 const capaReportes = L.layerGroup().addTo(mapa);
@@ -25,45 +26,94 @@ function obtenerModoActual() {
     return document.querySelector('input[name="modoMapa"]:checked').value;
 }
 
-function setOrigen(lat, lng, etiqueta = null) {
+function alternarPaneles() {
+    const modo = obtenerModoActual();
+    const panelRuta = document.getElementById("panel-ruta");
+    const formReporte = document.getElementById("form-reporte");
+
+    if (modo === "ruta") {
+        panelRuta.classList.remove("d-none");
+        formReporte.classList.add("d-none");
+        if (!puntoOrigen) {
+            obtenerUbicacionGPS(false);
+        }
+    } else {
+        panelRuta.classList.add("d-none");
+        formReporte.classList.remove("d-none");
+    }
+}
+
+document.querySelectorAll('input[name="modoMapa"]').forEach((radio) => {
+    radio.addEventListener("change", alternarPaneles);
+});
+
+function fijarOrigen(lat, lng, etiqueta) {
     puntoOrigen = { lat: Number(lat), lng: Number(lng) };
     if (marcadorOrigen) mapa.removeLayer(marcadorOrigen);
+
     marcadorOrigen = L.circleMarker([puntoOrigen.lat, puntoOrigen.lng], {
         radius: 8,
         color: "#198754",
         fillColor: "#198754",
         fillOpacity: 0.9
-    }).addTo(mapa).bindPopup("Origen de la ruta");
+    }).addTo(mapa).bindPopup(`Origen: ${etiqueta}`);
 
-    document.getElementById("texto-origen").textContent =
-        etiqueta || `${puntoOrigen.lat.toFixed(5)}, ${puntoOrigen.lng.toFixed(5)}`;
-    objetivoClicRuta = "destino";
+    document.getElementById("texto-origen").textContent = etiqueta;
 }
 
-function setDestino(lat, lng, etiqueta = null) {
+function obtenerUbicacionGPS(centrarMapa = true) {
+    const textoOrigen = document.getElementById("texto-origen");
+    textoOrigen.textContent = "Buscando GPS...";
+
+    if (!navigator.geolocation) {
+        fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS (sin GPS)");
+        return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+        (pos) => {
+            const { latitude, longitude } = pos.coords;
+            fijarOrigen(latitude, longitude, `GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`);
+            if (centrarMapa) {
+                mapa.setView([latitude, longitude], 17);
+            }
+            if (puntoDestino) {
+                calcularRutaPeatonal();
+            }
+        },
+        () => {
+            fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS (GPS no habilitado)");
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+    );
+}
+
+function fijarDestinoYCalcular(lat, lng) {
     puntoDestino = { lat: Number(lat), lng: Number(lng) };
     if (marcadorDestino) mapa.removeLayer(marcadorDestino);
+
     marcadorDestino = L.circleMarker([puntoDestino.lat, puntoDestino.lng], {
         radius: 8,
         color: "#0d6efd",
         fillColor: "#0d6efd",
         fillOpacity: 0.9
-    }).addTo(mapa).bindPopup("Destino de la ruta");
+    }).addTo(mapa).bindPopup("Destino seleccionado");
 
     document.getElementById("texto-destino").textContent =
-        etiqueta || `${puntoDestino.lat.toFixed(5)}, ${puntoDestino.lng.toFixed(5)}`;
-    objetivoClicRuta = "origen";
+        `${puntoDestino.lat.toFixed(5)}, ${puntoDestino.lng.toFixed(5)}`;
+
+    if (!puntoOrigen) {
+        fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS (referencia)");
+    }
+
+    calcularRutaPeatonal();
 }
 
 mapa.on("click", (e) => {
     const { lat, lng } = e.latlng;
 
     if (obtenerModoActual() === "ruta") {
-        if (objetivoClicRuta === "origen") {
-            setOrigen(lat, lng);
-        } else {
-            setDestino(lat, lng);
-        }
+        fijarDestinoYCalcular(lat, lng);
         return;
     }
 
@@ -79,31 +129,10 @@ mapa.on("click", (e) => {
         .openPopup();
 });
 
-document.getElementById("btn-elegir-origen").addEventListener("click", () => {
-    document.getElementById("modo-ruta").checked = true;
-    objetivoClicRuta = "origen";
+document.getElementById("btn-actualizar-gps").addEventListener("click", () => {
+    obtenerUbicacionGPS(true);
 });
 
-document.getElementById("btn-elegir-destino").addEventListener("click", () => {
-    document.getElementById("modo-ruta").checked = true;
-    objetivoClicRuta = "destino";
-});
-
-document.getElementById("btn-mi-ubicacion").addEventListener("click", () => {
-    if (!navigator.geolocation) {
-        alert("Tu navegador no soporta geolocalización.");
-        return;
-    }
-    navigator.geolocation.getCurrentPosition(
-        (pos) => {
-            setOrigen(pos.coords.latitude, pos.coords.longitude, "Mi ubicación actual");
-            mapa.setView([pos.coords.latitude, pos.coords.longitude], 17);
-        },
-        () => alert("No fue posible obtener tu ubicación GPS.")
-    );
-});
-
-// Distancia en metros entre dos coordenadas (Haversine)
 function distanciaMetros(lat1, lon1, lat2, lon2) {
     const R = 6371000;
     const toRad = (v) => (v * Math.PI) / 180;
@@ -132,13 +161,13 @@ function buscarBarrerasCercanas(coordenadasRuta, umbralMetros = 35) {
     return cercanas;
 }
 
-document.getElementById("btn-calcular-ruta").addEventListener("click", async () => {
+async function calcularRutaPeatonal() {
     const infoBox = document.getElementById("info-ruta");
     infoBox.classList.remove("d-none");
 
     if (!puntoOrigen || !puntoDestino) {
         infoBox.className = "small mt-2 alert alert-warning p-2 mb-0";
-        infoBox.textContent = "Selecciona tanto un origen como un destino en el mapa.";
+        infoBox.textContent = "Toca o haz clic en el mapa para fijar el destino.";
         return;
     }
 
@@ -152,7 +181,7 @@ document.getElementById("btn-calcular-ruta").addEventListener("click", async () 
 
         if (!data.routes || data.routes.length === 0) {
             infoBox.className = "small mt-2 alert alert-danger p-2 mb-0";
-            infoBox.textContent = "No se encontró una ruta peatonal entre esos puntos.";
+            infoBox.textContent = "No se encontró una ruta peatonal hacia ese punto.";
             return;
         }
 
@@ -190,20 +219,15 @@ document.getElementById("btn-calcular-ruta").addEventListener("click", async () 
         infoBox.className = "small mt-2 alert alert-danger p-2 mb-0";
         infoBox.textContent = "Error al consultar el servicio de rutas de OpenStreetMap.";
     }
-});
+}
 
 document.getElementById("btn-limpiar-ruta").addEventListener("click", () => {
-    puntoOrigen = null;
     puntoDestino = null;
-    objetivoClicRuta = "origen";
-    if (marcadorOrigen) mapa.removeLayer(marcadorOrigen);
     if (marcadorDestino) mapa.removeLayer(marcadorDestino);
     if (lineaRuta) mapa.removeLayer(lineaRuta);
-    marcadorOrigen = null;
     marcadorDestino = null;
     lineaRuta = null;
-    document.getElementById("texto-origen").textContent = "Clic en mapa";
-    document.getElementById("texto-destino").textContent = "Clic en mapa";
+    document.getElementById("texto-destino").textContent = "Toca o haz clic en el mapa";
     const infoBox = document.getElementById("info-ruta");
     infoBox.className = "small mt-2 d-none";
     infoBox.textContent = "";
@@ -266,4 +290,5 @@ document.getElementById("form-reporte").addEventListener("submit", async (e) => 
     }
 });
 
+alternarPaneles();
 cargarReportes();

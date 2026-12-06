@@ -13,47 +13,40 @@
 
     <div class="position-fixed top-0 end-0 m-3 bg-white p-3 rounded shadow panel-lateral" style="width: 350px; max-width: 92vw;">
         <h6 class="fw-bold mb-1">UTS Accesible (Comuna 17)</h6>
-        <p class="text-muted small mb-2">Selecciona modo en el mapa: reporte de barrera o ruta peatonal.</p>
+        <p class="text-muted small mb-2">Elige qué deseas hacer en el mapa.</p>
 
-        <!-- Selector de modo en el mapa -->
-        <div class="btn-group btn-group-sm w-100 mb-2" role="group">
-            <input type="radio" class="btn-check" name="modoMapa" id="modo-reporte" value="reporte" checked>
+        <!-- Selector de modo: cada uno despliega su propio cuadro -->
+        <div class="btn-group btn-group-sm w-100 mb-3" role="group">
+            <input type="radio" class="btn-check" name="modoMapa" id="modo-ruta" value="ruta" checked>
+            <label class="btn btn-outline-success" for="modo-ruta">Ir a ruta</label>
+
+            <input type="radio" class="btn-check" name="modoMapa" id="modo-reporte" value="reporte">
             <label class="btn btn-outline-primary" for="modo-reporte">Reportar barrera</label>
-
-            <input type="radio" class="btn-check" name="modoMapa" id="modo-ruta" value="ruta">
-            <label class="btn btn-outline-success" for="modo-ruta">Trazar ruta</label>
         </div>
 
-        <!-- Bloque de enrutamiento peatonal -->
-        <div id="panel-ruta" class="border rounded p-2 mb-3 bg-light">
+        <!-- Cuadro independiente de enrutamiento -->
+        <div id="panel-ruta" class="border rounded p-2 mb-2 bg-light">
             <div class="d-flex justify-content-between align-items-center mb-1">
-                <span class="small fw-bold text-success">Ruta peatonal (OSM)</span>
-                <button type="button" id="btn-mi-ubicacion" class="btn btn-link btn-sm p-0 text-decoration-none">Usar mi GPS</button>
+                <span class="small fw-bold text-success">Ruta desde tu ubicación</span>
+                <button type="button" id="btn-actualizar-gps" class="btn btn-link btn-sm p-0 text-decoration-none">Refrescar GPS</button>
             </div>
 
-            <div class="mb-1">
-                <button type="button" id="btn-elegir-origen" class="btn btn-outline-secondary btn-sm w-100 text-start">
-                    Origen: <span id="texto-origen">Clic en mapa</span>
-                </button>
+            <div class="small text-muted mb-1">
+                <strong>Origen:</strong> <span id="texto-origen">Obteniendo GPS...</span>
+            </div>
+            <div class="small text-muted mb-2">
+                <strong>Destino:</strong> <span id="texto-destino">Toca o haz clic en el mapa</span>
             </div>
 
-            <div class="mb-2">
-                <button type="button" id="btn-elegir-destino" class="btn btn-outline-secondary btn-sm w-100 text-start">
-                    Destino: <span id="texto-destino">Clic en mapa</span>
-                </button>
-            </div>
-
-            <div class="d-flex gap-1">
-                <button type="button" id="btn-calcular-ruta" class="btn btn-success btn-sm flex-grow-1">Calcular ruta</button>
-                <button type="button" id="btn-limpiar-ruta" class="btn btn-outline-danger btn-sm">Limpiar</button>
-            </div>
-
+            <button type="button" id="btn-limpiar-ruta" class="btn btn-outline-danger btn-sm w-100">Limpiar ruta</button>
             <div id="info-ruta" class="small mt-2 d-none"></div>
         </div>
 
-        <!-- Formulario de reporte de barrera -->
-        <form id="form-reporte">
-            <div class="small fw-bold mb-1">Nuevo reporte de barrera</div>
+        <!-- Cuadro independiente de reporte de barrera -->
+        <form id="form-reporte" class="border rounded p-2 mb-2 bg-light d-none">
+            <div class="small fw-bold text-primary mb-1">Nuevo reporte de barrera</div>
+            <p class="text-muted small mb-2">Toca o haz clic en el mapa para tomar coordenadas.</p>
+
             <div class="mb-2">
                 <label class="form-label small mb-1">Tipo de barrera</label>
                 <select id="tipo_barrera" class="form-select form-select-sm" required>
