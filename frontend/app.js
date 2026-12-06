@@ -2,9 +2,10 @@ const API_URL = (window.location.hostname === "localhost" || window.location.hos
     ? "http://127.0.0.1:8000"
     : "https://uts-accesible-api.onrender.com";
 
-// Respaldo sector UTS / Comuna 17 si el GPS tarda o no está disponible
+// Respaldo sector UTS / Comuna 17
 const FALLBACK_UTS = { lat: 7.1065, lng: -73.1215 };
-const UMBRAL_PRECISION_METROS = 25;
+const UMBRAL_AJUSTE_VIA_METROS = 25;
+const UMBRAL_DESCARTE_METROS = 65;
 
 const mapa = L.map("mapa").setView([FALLBACK_UTS.lat, FALLBACK_UTS.lng], 16);
 
@@ -15,10 +16,15 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 let marcadorTemporal = null;
 let marcadorOrigen = null;
+let circuloPrecision = null;
 let marcadorDestino = null;
 let lineaRuta = null;
 let puntoOrigen = null;
 let puntoDestino = null;
+let ultimaPrecisionValida = null;
+let watchId = null;
+let seguimientoActivo = false;
+let modoSeleccionPunto = "destino"; // "origen" | "destino" para elegir manualmente en el mapa
 let reportesActuales = [];
 let vozActiva = true;
 let barreraEnConsulta = null;
@@ -83,126 +89,215 @@ if (btnUsarUbicacionReporte) {
     });
 }
 
-function fijarOrigen(lat, lng, etiqueta, centrarMapa = false) {
-    puntoOrigen = { lat: Number(lat), lng: Number(lng) };
-    if (marcadorOrigen) mapa.removeLayer(marcadorOrigen);
-
-    marcadorOrigen = L.circleMarker([puntoOrigen.lat, puntoOrigen.lng], {
-        radius: 8,
-        color: "#198754",
-        fillColor: "#198754",
-        fillOpacity: 0.9
-    }).addTo(mapa).bindPopup(`Origen: ${etiqueta}`);
-
-    const estadoOrigen = document.getElementById("estado-origen");
-    const bannerRuta = document.getElementById("banner-ruta");
-    if (estadoOrigen) estadoOrigen.textContent = `Origen: ${etiqueta}`;
-    if (bannerRuta) bannerRuta.classList.remove("d-none");
-
-    if (centrarMapa) {
-        mapa.setView([puntoOrigen.lat, puntoOrigen.lng], 17);
+function actualizarCirculoPrecision(lat, lng, accuracy) {
+    if (circuloPrecision) {
+        mapa.removeLayer(circuloPrecision);
+        circuloPrecision = null;
+    }
+    if (accuracy && accuracy > 0 && accuracy <= 120) {
+        circuloPrecision = L.circle([lat, lng], {
+            radius: Math.min(accuracy, 80),
+            color: "#198754",
+            fillColor: "#198754",
+            fillOpacity: 0.12,
+            weight: 1
+        }).addTo(mapa);
     }
 }
 
-// Ajusta una coordenada a la calle / vía peatonal más cercana usando OSRM nearest
-async function ajustarACalleMasCercana(lat, lng) {
+// Ajusta una coordenada al andén / vía peatonal más cercana usando OSRM nearest
+async function ajustarAAndenOViaPeatonal(lat, lng) {
     try {
         const url = `https://routing.openstreetmap.de/routed-foot/nearest/v1/foot/${lng},${lat}?number=1`;
         const res = await fetch(url);
         const data = await res.json();
         if (data.waypoints && data.waypoints.length > 0) {
             const [adjLng, adjLat] = data.waypoints[0].location;
-            const nombreVia = data.waypoints[0].name || "vía más cercana";
-            return { lat: adjLat, lng: adjLng, nombreVia, ajustado: true };
+            const nombreAnden = data.waypoints[0].name || "andén / vía peatonal";
+            return { lat: adjLat, lng: adjLng, nombreAnden, ajustado: true };
         }
     } catch (err) {
-        console.warn("No se pudo ajustar a la vía más cercana:", err);
+        console.warn("No se pudo ajustar al andén o vía peatonal cercana:", err);
     }
-    return { lat, lng, nombreVia: "", ajustado: false };
+    return { lat, lng, nombreAnden: "andén", ajustado: false };
 }
 
-async function procesarCoordenadaOrigen(latitude, longitude, accuracy, centrarMapa) {
-    const necesitaAjusteVia = !accuracy || accuracy > UMBRAL_PRECISION_METROS;
-
-    if (necesitaAjusteVia) {
-        const via = await ajustarACalleMasCercana(latitude, longitude);
-        if (via.ajustado) {
-            fijarOrigen(
-                via.lat,
-                via.lng,
-                `Calle cercana (${via.nombreVia})`,
-                centrarMapa
-            );
-            hablar(`Ubicación ajustada a ${via.nombreVia} por precaución en interior o señal.`);
-            if (puntoDestino) trazarRutaInteligente();
-            return;
-        }
+async function fijarOrigenManual(lat, lng, centrarMapa = false) {
+    detenerSeguimientoMovil();
+    if (circuloPrecision) {
+        mapa.removeLayer(circuloPrecision);
+        circuloPrecision = null;
     }
 
-    fijarOrigen(
-        latitude,
-        longitude,
-        `GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`,
-        centrarMapa
-    );
+    const anden = await ajustarAAndenOViaPeatonal(lat, lng);
+    puntoOrigen = { lat: Number(anden.lat), lng: Number(anden.lng) };
+    if (marcadorOrigen) mapa.removeLayer(marcadorOrigen);
+
+    marcadorOrigen = L.circleMarker([puntoOrigen.lat, puntoOrigen.lng], {
+        radius: 8,
+        color: "#198754",
+        fillColor: "#198754",
+        fillOpacity: 0.92
+    }).addTo(mapa).bindPopup(`Origen peatonal (${anden.nombreAnden})`);
+
+    const estadoOrigen = document.getElementById("estado-origen");
+    const bannerRuta = document.getElementById("banner-ruta");
+    if (estadoOrigen) {
+        estadoOrigen.textContent = `Origen en andén/vía: ${anden.nombreAnden}`;
+    }
+    if (bannerRuta) bannerRuta.classList.remove("d-none");
+
+    if (centrarMapa) {
+        mapa.setView([puntoOrigen.lat, puntoOrigen.lng], 17);
+    }
+
     if (puntoDestino) {
         trazarRutaInteligente();
     }
 }
 
-function obtenerUbicacionGPS(centrarMapa = true) {
-    const estadoOrigen = document.getElementById("estado-origen");
-    const bannerRuta = document.getElementById("banner-ruta");
-    if (estadoOrigen) estadoOrigen.textContent = "Origen: Buscando GPS...";
-    if (bannerRuta) bannerRuta.classList.remove("d-none");
+async function fijarDestinoManual(lat, lng) {
+    const anden = await ajustarAAndenOViaPeatonal(lat, lng);
+    puntoDestino = { lat: Number(anden.lat), lng: Number(anden.lng) };
+    if (marcadorDestino) mapa.removeLayer(marcadorDestino);
 
-    if (!navigator.geolocation) {
-        fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS (sin GPS)", centrarMapa);
+    marcadorDestino = L.circleMarker([puntoDestino.lat, puntoDestino.lng], {
+        radius: 8,
+        color: "#0d6efd",
+        fillColor: "#0d6efd",
+        fillOpacity: 0.92
+    }).addTo(mapa).bindPopup(`Destino peatonal (${anden.nombreAnden})`);
+
+    if (!puntoOrigen) {
+        await fijarOrigenManual(FALLBACK_UTS.lat, FALLBACK_UTS.lng, false);
+    }
+
+    trazarRutaInteligente();
+}
+
+async function procesarLecturaMovil(pos, centrarMapa = true) {
+    const { latitude, longitude, accuracy } = pos.coords;
+
+    // Descarta lecturas muy imprecisas si ya existe una posición confiable previa
+    if (puntoOrigen && ultimaPrecisionValida && accuracy > UMBRAL_DESCARTE_METROS && accuracy > ultimaPrecisionValida * 2) {
         return;
     }
 
-    let resuelto = false;
-    const temporizador = setTimeout(async () => {
-        if (!resuelto) {
-            resuelto = true;
-            const via = await ajustarACalleMasCercana(FALLBACK_UTS.lat, FALLBACK_UTS.lng);
-            fijarOrigen(
-                via.lat,
-                via.lng,
-                via.ajustado ? `Sector UTS (${via.nombreVia})` : "Sector UTS (respaldo)",
-                centrarMapa
-            );
-        }
-    }, 4500);
+    let latFinal = latitude;
+    let lngFinal = longitude;
+    let etiqueta = `Andén/GPS (±${Math.round(accuracy || 15)}m)`;
 
-    navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-            if (resuelto) return;
-            resuelto = true;
-            clearTimeout(temporizador);
-            const { latitude, longitude, accuracy } = pos.coords;
-            await procesarCoordenadaOrigen(latitude, longitude, accuracy, centrarMapa);
-        },
+    if (!accuracy || accuracy > UMBRAL_AJUSTE_VIA_METROS) {
+        const anden = await ajustarAAndenOViaPeatonal(latitude, longitude);
+        if (anden.ajustado) {
+            latFinal = anden.lat;
+            lngFinal = anden.lng;
+            etiqueta = `${anden.nombreAnden} (±${Math.round(accuracy || 30)}m)`;
+        }
+    }
+
+    ultimaPrecisionValida = accuracy || 20;
+    const movimientoMetros = puntoOrigen
+        ? distanciaMetros(puntoOrigen.lat, puntoOrigen.lng, latFinal, lngFinal)
+        : Infinity;
+
+    puntoOrigen = { lat: latFinal, lng: lngFinal };
+    if (marcadorOrigen) mapa.removeLayer(marcadorOrigen);
+
+    marcadorOrigen = L.circleMarker([puntoOrigen.lat, puntoOrigen.lng], {
+        radius: 9,
+        color: "#198754",
+        fillColor: "#20c997",
+        fillOpacity: 0.95
+    }).addTo(mapa).bindPopup(`Tu posición en andén: ${etiqueta}`);
+
+    actualizarCirculoPrecision(puntoOrigen.lat, puntoOrigen.lng, accuracy);
+
+    const estadoOrigen = document.getElementById("estado-origen");
+    const bannerRuta = document.getElementById("banner-ruta");
+    if (estadoOrigen) estadoOrigen.textContent = `En movimiento: ${etiqueta}`;
+    if (bannerRuta) bannerRuta.classList.remove("d-none");
+
+    if (centrarMapa) {
+        mapa.panTo([puntoOrigen.lat, puntoOrigen.lng], { animate: true });
+    }
+
+    const cercana = reportesActuales
+        .map((r) => ({ ...r, distancia: Math.round(distanciaMetros(puntoOrigen.lat, puntoOrigen.lng, r.latitud, r.longitud)) }))
+        .find((r) => r.distancia <= 25);
+
+    if (cercana && !barreraEnConsulta) {
+        preguntarSiEstaEnfrente(cercana);
+    }
+
+    if (puntoDestino && movimientoMetros >= 12) {
+        trazarRutaInteligente();
+    }
+}
+
+function iniciarSeguimientoMovil() {
+    const estadoOrigen = document.getElementById("estado-origen");
+    const bannerRuta = document.getElementById("banner-ruta");
+    if (bannerRuta) bannerRuta.classList.remove("d-none");
+
+    if (!navigator.geolocation) {
+        if (estadoOrigen) estadoOrigen.textContent = "GPS no disponible; marca el andén en el mapa";
+        return;
+    }
+
+    detenerSeguimientoMovil();
+    seguimientoActivo = true;
+    if (estadoOrigen) estadoOrigen.textContent = "Iniciando GPS peatonal en movimiento...";
+
+    watchId = navigator.geolocation.watchPosition(
+        (pos) => procesarLecturaMovil(pos, true),
         async () => {
-            if (resuelto) return;
-            resuelto = true;
-            clearTimeout(temporizador);
-            const via = await ajustarACalleMasCercana(FALLBACK_UTS.lat, FALLBACK_UTS.lng);
-            fijarOrigen(
-                via.lat,
-                via.lng,
-                via.ajustado ? `Sector UTS (${via.nombreVia})` : "Sector UTS (GPS no habilitado)",
-                centrarMapa
-            );
+            if (!puntoOrigen) {
+                await fijarOrigenManual(FALLBACK_UTS.lat, FALLBACK_UTS.lng, true);
+            }
+            if (estadoOrigen) {
+                estadoOrigen.textContent = "Sin señal GPS precisa; toca el andén en el mapa";
+            }
         },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 4000 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 6000 }
     );
+}
+
+function detenerSeguimientoMovil() {
+    seguimientoActivo = false;
+    if (watchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+    }
 }
 
 const btnRefrescarGps = document.getElementById("btn-refrescar-gps");
 if (btnRefrescarGps) {
-    btnRefrescarGps.addEventListener("click", () => obtenerUbicacionGPS(true));
+    btnRefrescarGps.addEventListener("click", () => {
+        if (seguimientoActivo) {
+            detenerSeguimientoMovil();
+            hablar("Seguimiento GPS pausado. Puedes marcar origen y destino en los andenes.");
+            const estadoOrigen = document.getElementById("estado-origen");
+            if (estadoOrigen && puntoOrigen) {
+                estadoOrigen.textContent = `Origen fijo (${puntoOrigen.lat.toFixed(5)}, ${puntoOrigen.lng.toFixed(5)})`;
+            }
+        } else {
+            iniciarSeguimientoMovil();
+        }
+    });
 }
+
+// Atajos de teclado: "O" para elegir origen en andén, "D" para destino
+document.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+    if (e.key.toLowerCase() === "o") {
+        modoSeleccionPunto = "origen";
+        hablar("Haz clic sobre el andén o vía peatonal para fijar el origen.");
+    } else if (e.key.toLowerCase() === "d") {
+        modoSeleccionPunto = "destino";
+        hablar("Haz clic sobre el andén o vía peatonal para fijar el destino.");
+    }
+});
 
 function distanciaMetros(lat1, lon1, lat2, lon2) {
     const R = 6371000;
@@ -232,6 +327,38 @@ function buscarBarrerasCercanas(coordenadasRuta, umbralMetros = 35) {
     return cercanas;
 }
 
+// Revisa los pasos de OSRM para detectar tramos que caigan en vías vehiculares grandes o sin andén mapeado
+function analizarTramosPeatonales(ruta) {
+    const leg = ruta.legs && ruta.legs[0];
+    const steps = (leg && leg.steps) || [];
+    let metrosViaVehicularAmplia = 0;
+    const viasVehiculares = new Set();
+
+    steps.forEach((step) => {
+        const nombre = (step.name || "").trim();
+        const ref = (step.ref || "").trim();
+        const etiqueta = `${nombre} ${ref}`.toLowerCase();
+        const esViaPrincipal =
+            etiqueta.includes("autopista") ||
+            etiqueta.includes("avenida") ||
+            etiqueta.includes("bulevar") ||
+            etiqueta.includes("boulevard") ||
+            etiqueta.includes("troncal") ||
+            etiqueta.includes("vía rápida");
+
+        if (esViaPrincipal && step.distance > 25) {
+            metrosViaVehicularAmplia += step.distance;
+            if (nombre) viasVehiculares.add(nombre);
+        }
+    });
+
+    return {
+        tieneTramoVehicular: metrosViaVehicularAmplia > 25,
+        metrosViaVehicular: Math.round(metrosViaVehicularAmplia),
+        viasVehiculares: Array.from(viasVehiculares)
+    };
+}
+
 function preguntarSiEstaEnfrente(barrera) {
     const tarjeta = document.getElementById("tarjeta-pregunta");
     const texto = document.getElementById("texto-pregunta");
@@ -239,14 +366,14 @@ function preguntarSiEstaEnfrente(barrera) {
 
     barreraEnConsulta = barrera;
     const preguntasPorTipo = {
-        hueco: "¿El hueco se encuentra justo enfrente tuyo en el andén o vía?",
-        anden_danado: "¿El andén dañado está justo enfrente tuyo bloqueando el paso?",
-        sin_rampa: "¿La ausencia de rampa está justo enfrente tuyo en el cruce o andén?",
-        obstaculo: "¿El obstáculo está justo enfrente tuyo en el camino?",
-        pendiente_alta: "¿La pendiente pronunciada está justo enfrente tuyo?"
+        hueco: "¿El hueco en el andén se encuentra justo enfrente tuyo?",
+        anden_danado: "¿El andén dañado está justo enfrente tuyo bloqueando el paso peatonal?",
+        sin_rampa: "¿La ausencia de rampa está justo enfrente tuyo en el andén o cruce?",
+        obstaculo: "¿El obstáculo en el andén está justo enfrente tuyo?",
+        pendiente_alta: "¿La pendiente pronunciada en el andén o rampa está justo enfrente tuyo?"
     };
 
-    texto.textContent = preguntasPorTipo[barrera.tipo_barrera] || "¿Esta barrera se encuentra justo enfrente tuyo?";
+    texto.textContent = preguntasPorTipo[barrera.tipo_barrera] || "¿Esta barrera en el andén se encuentra justo enfrente tuyo?";
     tarjeta.classList.remove("d-none");
     hablar(texto.textContent);
 }
@@ -263,7 +390,7 @@ const btnConfirmarCuidado = document.getElementById("btn-confirmar-cuidado");
 if (btnConfirmarCuidado) {
     btnConfirmarCuidado.addEventListener("click", () => {
         document.getElementById("tarjeta-pregunta").classList.add("d-none");
-        hablar("Entendido, avanza con precaución por el sector.");
+        hablar("Entendido, avanza con precaución por el andén.");
     });
 }
 
@@ -273,7 +400,7 @@ if (btnConfirmarEnfrente) {
         document.getElementById("tarjeta-pregunta").classList.add("d-none");
         if (!barreraEnConsulta) return;
         barreraEnConsulta.confirmadoEnfrente = true;
-        hablar("Confirmado frente a ti. Buscando ruta alternativa de menor riesgo.");
+        hablar("Confirmado frente a ti en el andén. Buscando desvío peatonal de menor riesgo.");
         await trazarRutaInteligente(barreraEnConsulta);
     });
 }
@@ -283,14 +410,14 @@ async function consultarOSRM(origen, destino, waypoint = null) {
         ? `${origen.lng},${origen.lat};${waypoint.lng},${waypoint.lat};${destino.lng},${destino.lat}`
         : `${origen.lng},${origen.lat};${destino.lng},${destino.lat}`;
 
-    const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coords}?overview=full&geometries=geojson`;
+    const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coords}?overview=full&steps=true&geometries=geojson`;
     const res = await fetch(url);
     const data = await res.json();
     if (!data.routes || data.routes.length === 0) return null;
     return data.routes[0];
 }
 
-function calcularDesvioCercano(origen, destino, barrera) {
+function calcularDesvioPeatonal(origen, destino, barrera) {
     const dx = destino.lng - origen.lng;
     const dy = destino.lat - origen.lat;
     const len = Math.hypot(dx, dy) || 1;
@@ -313,14 +440,14 @@ async function trazarRutaInteligente(barreraAEvitar = null) {
     if (banner) banner.classList.remove("d-none");
     if (infoBox) {
         infoBox.className = "small mt-1 alert alert-secondary p-2 mb-0";
-        infoBox.textContent = "Calculando ruta peatonal...";
+        infoBox.textContent = "Calculando ruta peatonal por andenes...";
     }
 
     let ruta = await consultarOSRM(puntoOrigen, puntoDestino);
     if (!ruta) {
         if (infoBox) {
             infoBox.className = "small mt-1 alert alert-danger p-2 mb-0";
-            infoBox.textContent = "No se encontró ruta peatonal hacia ese punto.";
+            infoBox.textContent = "No se encontró ruta peatonal disponible entre esos puntos.";
         }
         hablar("No se encontró una ruta peatonal disponible.");
         return;
@@ -335,8 +462,9 @@ async function trazarRutaInteligente(barreraAEvitar = null) {
 
     let seDesvio = false;
     if (barreraCritica) {
-        const waypoint = calcularDesvioCercano(puntoOrigen, puntoDestino, barreraCritica);
-        const rutaAlterna = await consultarOSRM(puntoOrigen, puntoDestino, waypoint);
+        const waypointCrudo = calcularDesvioPeatonal(puntoOrigen, puntoDestino, barreraCritica);
+        const waypointAnden = await ajustarAAndenOViaPeatonal(waypointCrudo.lat, waypointCrudo.lng);
+        const rutaAlterna = await consultarOSRM(puntoOrigen, puntoDestino, waypointAnden);
         if (rutaAlterna) {
             const coordsAlternas = rutaAlterna.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
             const barrerasAlternas = buscarBarrerasCercanas(coordsAlternas, 30);
@@ -354,45 +482,55 @@ async function trazarRutaInteligente(barreraAEvitar = null) {
 
     if (lineaRuta) mapa.removeLayer(lineaRuta);
 
+    const analisisVia = analizarTramosPeatonales(ruta);
     const hayAlta = barrerasCercanas.some((b) => b.severidad === "alta" || b.confirmadoEnfrente);
     const zonaSaturada = barrerasCercanas.length >= 3;
 
     lineaRuta = L.polyline(coordsLatLng, {
-        color: hayAlta ? "#dc3545" : (zonaSaturada || barrerasCercanas.length > 0 ? "#fd7e14" : "#198754"),
+        color: hayAlta ? "#dc3545" : (zonaSaturada || barrerasCercanas.length > 0 || analisisVia.tieneTramoVehicular ? "#fd7e14" : "#198754"),
         weight: 6,
         opacity: 0.88
     }).addTo(mapa);
 
-    mapa.fitBounds(lineaRuta.getBounds(), { padding: [35, 35] });
+    if (!seguimientoActivo) {
+        mapa.fitBounds(lineaRuta.getBounds(), { padding: [35, 35] });
+    }
 
     const km = (ruta.distance / 1000).toFixed(2);
     const min = Math.max(1, Math.round(ruta.duration / 60));
 
-    let msgVoz = `Ruta calculada: ${km} kilómetros, unos ${min} minutos a pie.`;
-    if (seDesvio) msgVoz += " Se ajustó la ruta para evitar una barrera de alto riesgo.";
+    let msgVoz = `Ruta peatonal por andenes: ${km} kilómetros, unos ${min} minutos a pie.`;
+    if (seDesvio) msgVoz += " Se ajustó el trayecto peatonal para evitar una barrera de alto riesgo.";
+    if (analisisVia.tieneTramoVehicular) {
+        msgVoz += ` Atención: parte del trayecto pasa cerca de ${analisisVia.viasVehiculares.join(", ") || "una vía vehicular principal"}; mantente por el andén.`;
+    }
     if (zonaSaturada) {
-        msgVoz += ` Precaución: hay ${barrerasCercanas.length} reportes en este sector, avanza con cuidado.`;
+        msgVoz += ` Precaución: hay ${barrerasCercanas.length} barreras reportadas en este sector, avanza con cuidado por el andén.`;
     } else if (barrerasCercanas.length > 0) {
         const primera = barrerasCercanas[0];
         msgVoz += ` Atención: ${primera.tipo_barrera} de severidad ${primera.severidad} a unos ${primera.distancia} metros.`;
-    } else if (!seDesvio) {
-        msgVoz += " Trayecto sin barreras reportadas cerca.";
+    } else if (!seDesvio && !analisisVia.tieneTramoVehicular) {
+        msgVoz += " Trayecto peatonal sin barreras reportadas cerca.";
     }
 
     hablar(msgVoz);
 
     if (infoBox) {
+        const notaVehicular = analisisVia.tieneTramoVehicular
+            ? `<div class="text-danger-emphasis"><strong>Tramo vehicular (~${analisisVia.metrosViaVehicular}m):</strong> circula estrictamente por el andén o cruce peatonal.</div>`
+            : `<div class="text-success-emphasis">Ruta peatonal priorizada por andenes y vías locales.</div>`;
+
         if (zonaSaturada) {
             infoBox.className = "small mt-1 alert alert-danger p-2 mb-0";
-            infoBox.innerHTML = `<strong>${km} km</strong> (~${min} min)<br><strong>Zona saturada (${barrerasCercanas.length} reportes):</strong> avanza con mucho cuidado.`;
-        } else if (barrerasCercanas.length > 0 || seDesvio) {
+            infoBox.innerHTML = `<strong>${km} km</strong> (~${min} min a pie)${notaVehicular}<strong>Zona saturada (${barrerasCercanas.length} reportes):</strong> avanza con mucho cuidado.`;
+        } else if (barrerasCercanas.length > 0 || seDesvio || analisisVia.tieneTramoVehicular) {
             infoBox.className = "small mt-1 alert alert-warning p-2 mb-0";
-            const extraDesvio = seDesvio ? "<em>Ruta ajustada por riesgo.</em><br>" : "";
+            const extraDesvio = seDesvio ? "<em>Ruta peatonal ajustada por riesgo.</em><br>" : "";
             const detalle = barrerasCercanas.map((b) => `• ${b.tipo_barrera} (${b.severidad}, ~${b.distancia}m)`).join("<br>");
-            infoBox.innerHTML = `<strong>${km} km</strong> (~${min} min)<br>${extraDesvio}${detalle}`;
+            infoBox.innerHTML = `<strong>${km} km</strong> (~${min} min a pie)${notaVehicular}${extraDesvio}${detalle}`;
         } else {
             infoBox.className = "small mt-1 alert alert-success p-2 mb-0";
-            infoBox.innerHTML = `<strong>${km} km</strong> (~${min} min)<br>Sin barreras reportadas cerca.`;
+            infoBox.innerHTML = `<strong>${km} km</strong> (~${min} min a pie)${notaVehicular}Sin barreras reportadas cerca del andén.`;
         }
     }
 
@@ -402,34 +540,34 @@ async function trazarRutaInteligente(barreraAEvitar = null) {
     }
 }
 
-mapa.on("click", (e) => {
+// Clic en mapa: en web fija origen en andén y luego destino en andén
+mapa.on("click", async (e) => {
     const { lat, lng } = e.latlng;
 
     if (modalReporte && !modalReporte.classList.contains("d-none")) {
-        document.getElementById("latitud").value = lat.toFixed(6);
-        document.getElementById("longitud").value = lng.toFixed(6);
+        const anden = await ajustarAAndenOViaPeatonal(lat, lng);
+        document.getElementById("latitud").value = anden.lat.toFixed(6);
+        document.getElementById("longitud").value = anden.lng.toFixed(6);
         if (marcadorTemporal) mapa.removeLayer(marcadorTemporal);
-        marcadorTemporal = L.circleMarker([lat, lng], { radius: 8, color: "#dc3545" })
+        marcadorTemporal = L.circleMarker([anden.lat, anden.lng], { radius: 8, color: "#dc3545" })
             .addTo(mapa)
-            .bindPopup("Punto para reporte")
+            .bindPopup("Punto en andén para reporte")
             .openPopup();
         return;
     }
 
-    if (!puntoOrigen) {
-        fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS", false);
+    if (modoSeleccionPunto === "origen") {
+        await fijarOrigenManual(lat, lng, false);
+        modoSeleccionPunto = "destino";
+        return;
     }
 
-    puntoDestino = { lat, lng };
-    if (marcadorDestino) mapa.removeLayer(marcadorDestino);
-    marcadorDestino = L.circleMarker([lat, lng], {
-        radius: 8,
-        color: "#0d6efd",
-        fillColor: "#0d6efd",
-        fillOpacity: 0.9
-    }).addTo(mapa).bindPopup("Destino");
+    if (!puntoOrigen) {
+        await fijarOrigenManual(lat, lng, false);
+        return;
+    }
 
-    trazarRutaInteligente();
+    await fijarDestinoManual(lat, lng);
 });
 
 const btnLimpiarRuta = document.getElementById("btn-limpiar-ruta");
@@ -437,13 +575,14 @@ if (btnLimpiarRuta) {
     btnLimpiarRuta.addEventListener("click", () => {
         puntoDestino = null;
         barreraEnConsulta = null;
+        modoSeleccionPunto = "origen";
         if (marcadorDestino) mapa.removeLayer(marcadorDestino);
         if (lineaRuta) mapa.removeLayer(lineaRuta);
         marcadorDestino = null;
         lineaRuta = null;
         const infoBox = document.getElementById("info-ruta");
         const tarjeta = document.getElementById("tarjeta-pregunta");
-        if (infoBox) infoBox.innerHTML = "";
+        if (infoBox) infoBox.innerHTML = "1er clic en el andén: fija <b>Origen</b>. 2do clic: fija <b>Destino</b>.";
         if (tarjeta) tarjeta.classList.add("d-none");
     });
 }
@@ -514,7 +653,7 @@ if (formReporte) {
             if (dist <= 30) {
                 preguntarSiEstaEnfrente(payload);
             } else {
-                hablar("Reporte guardado.");
+                hablar("Reporte guardado en el andén.");
             }
 
             if (puntoDestino) {
@@ -548,7 +687,7 @@ if (btnAbrirChatbot && modalChatbot) {
         if (contenedorMensajes && contenedorMensajes.children.length === 0) {
             agregarMensajeChat(
                 "Bot",
-                "Hola, soy el asistente de UTS Accesible. Puedes pedirme ver <b>reportes</b>, trazar una <b>ruta a UTS</b> o tocar en el mapa tu destino."
+                "Hola, soy el asistente de UTS Accesible. Las rutas son peatonales por andenes: en la web marca <b>origen</b> y <b>destino</b> con clics; en celular usa el seguimiento GPS."
             );
         }
     });
@@ -568,7 +707,7 @@ async function responderChatBot(textoUsuario) {
 
     if (q.includes("reporte") || q.includes("peligro") || q.includes("barrera") || q.includes("hueco")) {
         if (!reportesActuales.length) {
-            agregarMensajeChat("Bot", "Por ahora no hay reportes activos registrados en la Comuna 17.");
+            agregarMensajeChat("Bot", "Por ahora no hay reportes activos en los andenes de la Comuna 17.");
             return;
         }
         const altos = reportesActuales.filter((r) => r.severidad === "alta").length;
@@ -585,31 +724,22 @@ async function responderChatBot(textoUsuario) {
 
     if (q.includes("uts") || q.includes("ruta") || q.includes("ir")) {
         if (!puntoOrigen) {
-            fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS", false);
+            await fijarOrigenManual(FALLBACK_UTS.lat, FALLBACK_UTS.lng, false);
         }
-        puntoDestino = { lat: FALLBACK_UTS.lat + 0.0012, lng: FALLBACK_UTS.lng + 0.0010 };
-        if (marcadorDestino) mapa.removeLayer(marcadorDestino);
-        marcadorDestino = L.circleMarker([puntoDestino.lat, puntoDestino.lng], {
-            radius: 8,
-            color: "#0d6efd",
-            fillColor: "#0d6efd",
-            fillOpacity: 0.9
-        }).addTo(mapa).bindPopup("Destino UTS");
-
-        agregarMensajeChat("Bot", "Calculando ruta peatonal hacia el sector UTS...");
-        await trazarRutaInteligente();
+        await fijarDestinoManual(FALLBACK_UTS.lat + 0.0012, FALLBACK_UTS.lng + 0.0010);
+        agregarMensajeChat("Bot", "Calculando ruta peatonal por andenes hacia el sector UTS...");
         return;
     }
 
     if (q.includes("reportar")) {
         abrirModalReporte();
-        agregarMensajeChat("Bot", "Abrí el cuadro de reporte. Toca en el mapa para marcar el punto y guarda la barrera.");
+        agregarMensajeChat("Bot", "Abrí el cuadro de reporte. Marca el punto en el andén y guarda la barrera.");
         return;
     }
 
     agregarMensajeChat(
         "Bot",
-        "Puedo mostrarte los <b>reportes</b> activos, trazar una <b>ruta a UTS</b> o abrir el formulario para <b>reportar</b> una barrera. También puedes tocar cualquier punto del mapa para enrutar."
+        "Puedo mostrarte los <b>reportes</b> en andenes, trazar una <b>ruta a UTS</b> o abrir el formulario para <b>reportar</b> una barrera."
     );
 }
 
@@ -631,5 +761,17 @@ document.querySelectorAll(".chip-chat").forEach((btn) => {
     });
 });
 
-obtenerUbicacionGPS(true);
+// En dispositivos móviles inicia seguimiento continuo; en web deja selección manual en andenes
+const esDispositivoMovil = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+if (esDispositivoMovil) {
+    iniciarSeguimientoMovil();
+} else {
+    const bannerRuta = document.getElementById("banner-ruta");
+    const estadoOrigen = document.getElementById("estado-origen");
+    const infoBox = document.getElementById("info-ruta");
+    if (bannerRuta) bannerRuta.classList.remove("d-none");
+    if (estadoOrigen) estadoOrigen.textContent = "Modo manual peatonal: marca origen y destino en el mapa";
+    if (infoBox) infoBox.innerHTML = "1er clic: <b>Origen</b> · 2do clic: <b>Destino</b> (enrutamiento por andenes).";
+}
+
 cargarReportes();
