@@ -13,9 +13,12 @@
 
     <!-- Controles flotantes mínimos sobre el mapa -->
     <div class="controles-superiores position-fixed top-0 end-0 m-3 d-flex flex-column gap-2 align-items-end">
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2 justify-content-end">
             <button type="button" id="btn-toggle-voz" class="btn btn-dark btn-sm shadow">
                 Voz IA: ON
+            </button>
+            <button type="button" id="btn-abrir-chatbot" class="btn btn-success btn-sm shadow">
+                Chat bot
             </button>
             <button type="button" id="btn-limpiar-ruta" class="btn btn-light btn-sm border shadow">
                 Limpiar ruta
@@ -50,6 +53,27 @@
                 </button>
             </div>
         </div>
+    </div>
+
+    <!-- Cajita flotante del Chat bot (F-DC-124) -->
+    <div id="modal-chatbot" class="card position-fixed bottom-0 start-0 m-3 shadow-lg d-none" style="width: 350px; max-width: 92vw; z-index: 1050;">
+        <div class="card-header bg-success text-white d-flex justify-content-between align-items-center py-2">
+            <span class="small fw-bold">Asistente UTS Accesible (Chat bot)</span>
+            <button type="button" id="btn-cerrar-chatbot" class="btn-close btn-close-white"></button>
+        </div>
+
+        <div class="p-2 bg-light border-bottom d-flex flex-wrap gap-1">
+            <button type="button" class="btn btn-outline-success btn-sm py-0 px-2 chip-chat" data-msg="Ver reportes">Reportes</button>
+            <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 chip-chat" data-msg="Ruta a UTS">Ruta UTS</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 chip-chat" data-msg="Ayuda">Ayuda</button>
+        </div>
+
+        <div id="mensajes-chatbot" class="p-2 overflow-auto" style="height: 210px; font-size: 0.85rem;"></div>
+
+        <form id="form-chatbot" class="p-2 border-top d-flex gap-1">
+            <input type="text" id="input-chatbot" class="form-control form-control-sm" placeholder="Escribe tu consulta..." required>
+            <button type="submit" class="btn btn-success btn-sm">Enviar</button>
+        </form>
     </div>
 
     <!-- Cajita flotante exclusiva para reportar barreras -->
