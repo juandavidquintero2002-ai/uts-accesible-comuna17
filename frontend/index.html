@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UTS Accesible - Comuna 17</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div id="mapa"></div>
+
+    <div class="position-fixed top-0 end-0 m-3 bg-white p-3 rounded shadow panel-lateral" style="width: 340px; max-width: 92vw;">
+        <h6 class="fw-bold mb-1">UTS Accesible (Comuna 17)</h6>
+        <p class="text-muted small mb-2">Haz clic en el mapa para ubicar una barrera arquitectónica.</p>
+
+        <form id="form-reporte">
+            <div class="mb-2">
+                <label class="form-label small mb-1">Tipo de barrera</label>
+                <select id="tipo_barrera" class="form-select form-select-sm" required>
+                    <option value="anden_danado">Andén dañado o fracturado</option>
+                    <option value="sin_rampa">Ausencia de rampa</option>
+                    <option value="obstaculo">Obstáculo en vía peatonal</option>
+                    <option value="pendiente_alta">Pendiente pronunciada</option>
+                </select>
+            </div>
+
+            <div class="mb-2">
+                <label class="form-label small mb-1">Severidad</label>
+                <select id="severidad" class="form-select form-select-sm" required>
+                    <option value="baja">Baja</option>
+                    <option value="media">Media</option>
+                    <option value="alta">Alta</option>
+                </select>
+            </div>
+
+            <div class="mb-2">
+                <label class="form-label small mb-1">Descripción</label>
+                <input type="text" id="descripcion" class="form-control form-control-sm" placeholder="Ej: Andén roto frente a la entrada" required>
+            </div>
+
+            <div class="row g-2 mb-2">
+                <div class="col-6">
+                    <input type="number" step="any" id="latitud" class="form-control form-control-sm" placeholder="Latitud" required>
+                </div>
+                <div class="col-6">
+                    <input type="number" step="any" id="longitud" class="form-control form-control-sm" placeholder="Longitud" required>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-sm w-100">Guardar reporte</button>
+        </form>
+
+        <hr class="my-2">
+        <div class="small fw-bold mb-1">Reportes activos (<span id="contador-reportes">0</span>)</div>
+        <ul id="lista-reportes" class="list-group list-group-flush small"></ul>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

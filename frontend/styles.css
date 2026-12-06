@@ -1,0 +1,11 @@
+html, body, #mapa {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+.panel-lateral {
+    max-height: 92vh;
+    overflow-y: auto;
+    z-index: 1000;
+}
