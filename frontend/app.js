@@ -1,6 +1,6 @@
 const API_URL = (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
     ? "http://127.0.0.1:8000"
-    : "https://TU-SERVICIO.onrender.com"; // Reemplazaremos esto con tu URL real de Render
+    : "https://uts-accesible-api.onrender.com";
 
 // Centrado inicial en el sector UTS / Ciudadela Real de Minas (Comuna 17, Bucaramanga)
 const mapa = L.map("mapa").setView([7.1065, -73.1215], 16);
