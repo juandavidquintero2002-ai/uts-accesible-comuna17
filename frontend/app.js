@@ -4,6 +4,7 @@ const API_URL = (window.location.hostname === "localhost" || window.location.hos
 
 // Respaldo sector UTS / Comuna 17 si el GPS tarda o no está disponible
 const FALLBACK_UTS = { lat: 7.1065, lng: -73.1215 };
+const UMBRAL_PRECISION_METROS = 25;
 
 const mapa = L.map("mapa").setView([FALLBACK_UTS.lat, FALLBACK_UTS.lng], 16);
 
@@ -103,6 +104,52 @@ function fijarOrigen(lat, lng, etiqueta, centrarMapa = false) {
     }
 }
 
+// Ajusta una coordenada a la calle / vía peatonal más cercana usando OSRM nearest
+async function ajustarACalleMasCercana(lat, lng) {
+    try {
+        const url = `https://routing.openstreetmap.de/routed-foot/nearest/v1/foot/${lng},${lat}?number=1`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (data.waypoints && data.waypoints.length > 0) {
+            const [adjLng, adjLat] = data.waypoints[0].location;
+            const nombreVia = data.waypoints[0].name || "vía más cercana";
+            return { lat: adjLat, lng: adjLng, nombreVia, ajustado: true };
+        }
+    } catch (err) {
+        console.warn("No se pudo ajustar a la vía más cercana:", err);
+    }
+    return { lat, lng, nombreVia: "", ajustado: false };
+}
+
+async function procesarCoordenadaOrigen(latitude, longitude, accuracy, centrarMapa) {
+    const necesitaAjusteVia = !accuracy || accuracy > UMBRAL_PRECISION_METROS;
+
+    if (necesitaAjusteVia) {
+        const via = await ajustarACalleMasCercana(latitude, longitude);
+        if (via.ajustado) {
+            fijarOrigen(
+                via.lat,
+                via.lng,
+                `Calle cercana (${via.nombreVia})`,
+                centrarMapa
+            );
+            hablar(`Ubicación ajustada a ${via.nombreVia} por precaución en interior o señal.`);
+            if (puntoDestino) trazarRutaInteligente();
+            return;
+        }
+    }
+
+    fijarOrigen(
+        latitude,
+        longitude,
+        `GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`,
+        centrarMapa
+    );
+    if (puntoDestino) {
+        trazarRutaInteligente();
+    }
+}
+
 function obtenerUbicacionGPS(centrarMapa = true) {
     const estadoOrigen = document.getElementById("estado-origen");
     const bannerRuta = document.getElementById("banner-ruta");
@@ -115,34 +162,38 @@ function obtenerUbicacionGPS(centrarMapa = true) {
     }
 
     let resuelto = false;
-    const temporizador = setTimeout(() => {
+    const temporizador = setTimeout(async () => {
         if (!resuelto) {
             resuelto = true;
-            fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS (respaldo)", centrarMapa);
+            const via = await ajustarACalleMasCercana(FALLBACK_UTS.lat, FALLBACK_UTS.lng);
+            fijarOrigen(
+                via.lat,
+                via.lng,
+                via.ajustado ? `Sector UTS (${via.nombreVia})` : "Sector UTS (respaldo)",
+                centrarMapa
+            );
         }
     }, 4500);
 
     navigator.geolocation.getCurrentPosition(
-        (pos) => {
+        async (pos) => {
             if (resuelto) return;
             resuelto = true;
             clearTimeout(temporizador);
-            const { latitude, longitude } = pos.coords;
+            const { latitude, longitude, accuracy } = pos.coords;
+            await procesarCoordenadaOrigen(latitude, longitude, accuracy, centrarMapa);
+        },
+        async () => {
+            if (resuelto) return;
+            resuelto = true;
+            clearTimeout(temporizador);
+            const via = await ajustarACalleMasCercana(FALLBACK_UTS.lat, FALLBACK_UTS.lng);
             fijarOrigen(
-                latitude,
-                longitude,
-                `GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`,
+                via.lat,
+                via.lng,
+                via.ajustado ? `Sector UTS (${via.nombreVia})` : "Sector UTS (GPS no habilitado)",
                 centrarMapa
             );
-            if (puntoDestino) {
-                trazarRutaInteligente();
-            }
-        },
-        () => {
-            if (resuelto) return;
-            resuelto = true;
-            clearTimeout(temporizador);
-            fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS (GPS no habilitado)", centrarMapa);
         },
         { enableHighAccuracy: true, maximumAge: 0, timeout: 4000 }
     );
