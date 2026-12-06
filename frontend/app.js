@@ -70,8 +70,19 @@ function obtenerUbicacionGPS(centrarMapa = true) {
         return;
     }
 
+    let resuelto = false;
+    const temporizadorRespaldo = setTimeout(() => {
+        if (!resuelto) {
+            resuelto = true;
+            fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS (respaldo rápido)");
+        }
+    }, 3500);
+
     navigator.geolocation.getCurrentPosition(
         (pos) => {
+            if (resuelto) return;
+            resuelto = true;
+            clearTimeout(temporizadorRespaldo);
             const { latitude, longitude } = pos.coords;
             fijarOrigen(latitude, longitude, `GPS (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`);
             if (centrarMapa) {
@@ -82,9 +93,12 @@ function obtenerUbicacionGPS(centrarMapa = true) {
             }
         },
         () => {
+            if (resuelto) return;
+            resuelto = true;
+            clearTimeout(temporizadorRespaldo);
             fijarOrigen(FALLBACK_UTS.lat, FALLBACK_UTS.lng, "Sector UTS (GPS no habilitado)");
         },
-        { enableHighAccuracy: true, timeout: 8000 }
+        { enableHighAccuracy: false, maximumAge: 60000, timeout: 3000 }
     );
 }
 
