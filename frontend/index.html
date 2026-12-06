@@ -11,45 +11,59 @@
 <body>
     <div id="mapa"></div>
 
-    <div class="position-fixed top-0 end-0 m-3 bg-white p-3 rounded shadow panel-lateral" style="width: 350px; max-width: 92vw;">
-        <h6 class="fw-bold mb-1">UTS Accesible (Comuna 17)</h6>
-        <p class="text-muted small mb-2">Elige qué deseas hacer en el mapa.</p>
-
-        <!-- Selector de modo: cada uno despliega su propio cuadro -->
-        <div class="btn-group btn-group-sm w-100 mb-3" role="group">
-            <input type="radio" class="btn-check" name="modoMapa" id="modo-ruta" value="ruta" checked>
-            <label class="btn btn-outline-success" for="modo-ruta">Ir a ruta</label>
-
-            <input type="radio" class="btn-check" name="modoMapa" id="modo-reporte" value="reporte">
-            <label class="btn btn-outline-primary" for="modo-reporte">Reportar barrera</label>
+    <!-- Controles flotantes mínimos sobre el mapa -->
+    <div class="controles-superiores position-fixed top-0 end-0 m-3 d-flex flex-column gap-2 align-items-end">
+        <div class="d-flex gap-2">
+            <button type="button" id="btn-toggle-voz" class="btn btn-dark btn-sm shadow">
+                Voz IA: ON
+            </button>
+            <button type="button" id="btn-limpiar-ruta" class="btn btn-light btn-sm border shadow">
+                Limpiar ruta
+            </button>
+            <button type="button" id="btn-abrir-reporte" class="btn btn-primary btn-sm shadow">
+                Reportar barrera
+            </button>
         </div>
 
-        <!-- Cuadro independiente de enrutamiento -->
-        <div id="panel-ruta" class="border rounded p-2 mb-2 bg-light">
-            <div class="d-flex justify-content-between align-items-center mb-1">
-                <span class="small fw-bold text-success">Ruta desde tu ubicación</span>
-                <button type="button" id="btn-actualizar-gps" class="btn btn-link btn-sm p-0 text-decoration-none">Refrescar GPS</button>
+        <!-- Banner compacto de estado de ruta y alertas -->
+        <div id="banner-ruta" class="card shadow-sm p-2 d-none" style="width: 340px; max-width: 92vw;">
+            <div class="d-flex justify-content-between align-items-center">
+                <span class="small fw-bold text-success" id="estado-origen">Origen: Buscando GPS...</span>
+                <button type="button" id="btn-refrescar-gps" class="btn btn-link btn-sm p-0 text-decoration-none">GPS</button>
             </div>
-
-            <div class="small text-muted mb-1">
-                <strong>Origen:</strong> <span id="texto-origen">Obteniendo GPS...</span>
-            </div>
-            <div class="small text-muted mb-2">
-                <strong>Destino:</strong> <span id="texto-destino">Toca o haz clic en el mapa</span>
-            </div>
-
-            <button type="button" id="btn-limpiar-ruta" class="btn btn-outline-danger btn-sm w-100">Limpiar ruta</button>
-            <div id="info-ruta" class="small mt-2 d-none"></div>
+            <div id="info-ruta" class="small mt-1"></div>
         </div>
 
-        <!-- Cuadro independiente de reporte de barrera -->
-        <form id="form-reporte" class="border rounded p-2 mb-2 bg-light d-none">
-            <div class="small fw-bold text-primary mb-1">Nuevo reporte de barrera</div>
-            <p class="text-muted small mb-2">Toca o haz clic en el mapa para tomar coordenadas.</p>
+        <!-- Tarjeta de pregunta inteligente ("¿Está enfrente tuyo?") -->
+        <div id="tarjeta-pregunta" class="card border-warning shadow p-2 d-none" style="width: 340px; max-width: 92vw;">
+            <div class="small fw-bold text-warning-emphasis mb-1">Confirmación en vía</div>
+            <p id="texto-pregunta" class="small mb-2"></p>
+            <div class="d-flex gap-1">
+                <button type="button" id="btn-confirmar-enfrente" class="btn btn-danger btn-sm flex-grow-1">
+                    Sí, enfrente
+                </button>
+                <button type="button" id="btn-confirmar-cuidado" class="btn btn-warning btn-sm flex-grow-1">
+                    Con cuidado
+                </button>
+                <button type="button" id="btn-cerrar-pregunta" class="btn btn-outline-secondary btn-sm">
+                    Omitir
+                </button>
+            </div>
+        </div>
+    </div>
 
+    <!-- Cajita flotante exclusiva para reportar barreras -->
+    <div id="modal-reporte" class="card position-fixed bottom-0 end-0 m-3 p-3 shadow-lg d-none" style="width: 350px; max-width: 92vw; z-index: 1050;">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="fw-bold mb-0">Reportar barrera</h6>
+            <button type="button" id="btn-cerrar-reporte" class="btn-close"></button>
+        </div>
+
+        <form id="form-reporte">
             <div class="mb-2">
                 <label class="form-label small mb-1">Tipo de barrera</label>
                 <select id="tipo_barrera" class="form-select form-select-sm" required>
+                    <option value="hueco">Hueco en andén o vía</option>
                     <option value="anden_danado">Andén dañado o fracturado</option>
                     <option value="sin_rampa">Ausencia de rampa</option>
                     <option value="obstaculo">Obstáculo en vía peatonal</option>
@@ -62,13 +76,13 @@
                 <select id="severidad" class="form-select form-select-sm" required>
                     <option value="baja">Baja</option>
                     <option value="media">Media</option>
-                    <option value="alta">Alta</option>
+                    <option value="alta">Alta (riesgo alto)</option>
                 </select>
             </div>
 
             <div class="mb-2">
                 <label class="form-label small mb-1">Descripción</label>
-                <input type="text" id="descripcion" class="form-control form-control-sm" placeholder="Ej: Andén roto frente a la entrada" required>
+                <input type="text" id="descripcion" class="form-control form-control-sm" placeholder="Ej: Hueco profundo junto al bordillo" required>
             </div>
 
             <div class="row g-2 mb-2">
@@ -80,12 +94,15 @@
                 </div>
             </div>
 
-            <button type="submit" class="btn btn-primary btn-sm w-100">Guardar reporte</button>
+            <div class="d-flex gap-1">
+                <button type="button" id="btn-usar-ubicacion-reporte" class="btn btn-outline-secondary btn-sm">
+                    Mi ubicación
+                </button>
+                <button type="submit" class="btn btn-primary btn-sm flex-grow-1">
+                    Guardar reporte
+                </button>
+            </div>
         </form>
-
-        <hr class="my-2">
-        <div class="small fw-bold mb-1">Reportes activos (<span id="contador-reportes">0</span>)</div>
-        <ul id="lista-reportes" class="list-group list-group-flush small"></ul>
     </div>
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

@@ -1,11 +1,10 @@
 html, body, #mapa {
+    width: 100%;
     height: 100%;
     margin: 0;
     padding: 0;
 }
 
-.panel-lateral {
-    max-height: 92vh;
-    overflow-y: auto;
+.controles-superiores {
     z-index: 1000;
 }
