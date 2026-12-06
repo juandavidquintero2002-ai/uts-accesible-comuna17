@@ -7,14 +7,66 @@ const mapa = L.map("mapa").setView([7.1065, -73.1215], 16);
 
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
-    attribution: "&copy; OpenStreetMap"
+    attribution: "&copy; OpenStreetMap contributors"
 }).addTo(mapa);
 
 let marcadorTemporal = null;
+let marcadorOrigen = null;
+let marcadorDestino = null;
+let lineaRuta = null;
+let puntoOrigen = null;
+let puntoDestino = null;
+let objetivoClicRuta = "origen"; // "origen" o "destino"
+let reportesActuales = [];
+
 const capaReportes = L.layerGroup().addTo(mapa);
+
+function obtenerModoActual() {
+    return document.querySelector('input[name="modoMapa"]:checked').value;
+}
+
+function setOrigen(lat, lng, etiqueta = null) {
+    puntoOrigen = { lat: Number(lat), lng: Number(lng) };
+    if (marcadorOrigen) mapa.removeLayer(marcadorOrigen);
+    marcadorOrigen = L.circleMarker([puntoOrigen.lat, puntoOrigen.lng], {
+        radius: 8,
+        color: "#198754",
+        fillColor: "#198754",
+        fillOpacity: 0.9
+    }).addTo(mapa).bindPopup("Origen de la ruta");
+
+    document.getElementById("texto-origen").textContent =
+        etiqueta || `${puntoOrigen.lat.toFixed(5)}, ${puntoOrigen.lng.toFixed(5)}`;
+    objetivoClicRuta = "destino";
+}
+
+function setDestino(lat, lng, etiqueta = null) {
+    puntoDestino = { lat: Number(lat), lng: Number(lng) };
+    if (marcadorDestino) mapa.removeLayer(marcadorDestino);
+    marcadorDestino = L.circleMarker([puntoDestino.lat, puntoDestino.lng], {
+        radius: 8,
+        color: "#0d6efd",
+        fillColor: "#0d6efd",
+        fillOpacity: 0.9
+    }).addTo(mapa).bindPopup("Destino de la ruta");
+
+    document.getElementById("texto-destino").textContent =
+        etiqueta || `${puntoDestino.lat.toFixed(5)}, ${puntoDestino.lng.toFixed(5)}`;
+    objetivoClicRuta = "origen";
+}
 
 mapa.on("click", (e) => {
     const { lat, lng } = e.latlng;
+
+    if (obtenerModoActual() === "ruta") {
+        if (objetivoClicRuta === "origen") {
+            setOrigen(lat, lng);
+        } else {
+            setDestino(lat, lng);
+        }
+        return;
+    }
+
     document.getElementById("latitud").value = lat.toFixed(6);
     document.getElementById("longitud").value = lng.toFixed(6);
 
@@ -27,25 +79,164 @@ mapa.on("click", (e) => {
         .openPopup();
 });
 
-async function cargarReportes() {
-    const res = await fetch(`${API_URL}/reportes`);
-    const datos = await res.json();
+document.getElementById("btn-elegir-origen").addEventListener("click", () => {
+    document.getElementById("modo-ruta").checked = true;
+    objetivoClicRuta = "origen";
+});
 
-    capaReportes.clearLayers();
-    const lista = document.getElementById("lista-reportes");
-    lista.innerHTML = "";
-    document.getElementById("contador-reportes").textContent = datos.length;
+document.getElementById("btn-elegir-destino").addEventListener("click", () => {
+    document.getElementById("modo-ruta").checked = true;
+    objetivoClicRuta = "destino";
+});
 
-    datos.forEach((r) => {
-        const marcador = L.marker([r.latitud, r.longitud])
-            .bindPopup(`<b>${r.tipo_barrera}</b> (${r.severidad})<br>${r.descripcion}`);
-        capaReportes.addLayer(marcador);
+document.getElementById("btn-mi-ubicacion").addEventListener("click", () => {
+    if (!navigator.geolocation) {
+        alert("Tu navegador no soporta geolocalización.");
+        return;
+    }
+    navigator.geolocation.getCurrentPosition(
+        (pos) => {
+            setOrigen(pos.coords.latitude, pos.coords.longitude, "Mi ubicación actual");
+            mapa.setView([pos.coords.latitude, pos.coords.longitude], 17);
+        },
+        () => alert("No fue posible obtener tu ubicación GPS.")
+    );
+});
 
-        const item = document.createElement("li");
-        item.className = "list-group-item px-0 py-1";
-        item.textContent = `${r.tipo_barrera} [${r.severidad}]: ${r.descripcion}`;
-        lista.appendChild(item);
+// Distancia en metros entre dos coordenadas (Haversine)
+function distanciaMetros(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const toRad = (v) => (v * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function buscarBarrerasCercanas(coordenadasRuta, umbralMetros = 35) {
+    const cercanas = [];
+    reportesActuales.forEach((rep) => {
+        let minDist = Infinity;
+        for (let i = 0; i < coordenadasRuta.length; i++) {
+            const [lat, lng] = coordenadasRuta[i];
+            const d = distanciaMetros(lat, lng, rep.latitud, rep.longitud);
+            if (d < minDist) minDist = d;
+        }
+        if (minDist <= umbralMetros) {
+            cercanas.push({ ...rep, distancia: Math.round(minDist) });
+        }
     });
+    return cercanas;
+}
+
+document.getElementById("btn-calcular-ruta").addEventListener("click", async () => {
+    const infoBox = document.getElementById("info-ruta");
+    infoBox.classList.remove("d-none");
+
+    if (!puntoOrigen || !puntoDestino) {
+        infoBox.className = "small mt-2 alert alert-warning p-2 mb-0";
+        infoBox.textContent = "Selecciona tanto un origen como un destino en el mapa.";
+        return;
+    }
+
+    infoBox.className = "small mt-2 alert alert-secondary p-2 mb-0";
+    infoBox.textContent = "Calculando ruta peatonal...";
+
+    try {
+        const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${puntoOrigen.lng},${puntoOrigen.lat};${puntoDestino.lng},${puntoDestino.lat}?overview=full&geometries=geojson`;
+        const res = await fetch(url);
+        const data = await res.json();
+
+        if (!data.routes || data.routes.length === 0) {
+            infoBox.className = "small mt-2 alert alert-danger p-2 mb-0";
+            infoBox.textContent = "No se encontró una ruta peatonal entre esos puntos.";
+            return;
+        }
+
+        const ruta = data.routes[0];
+        const coordsLatLng = ruta.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+
+        if (lineaRuta) mapa.removeLayer(lineaRuta);
+
+        const barrerasCercanas = buscarBarrerasCercanas(coordsLatLng, 35);
+        const hayCritica = barrerasCercanas.some((b) => b.severidad === "alta" || b.severidad === "media");
+
+        lineaRuta = L.polyline(coordsLatLng, {
+            color: hayCritica ? "#dc3545" : "#198754",
+            weight: 6,
+            opacity: 0.85
+        }).addTo(mapa);
+
+        mapa.fitBounds(lineaRuta.getBounds(), { padding: [30, 30] });
+
+        const distanciaKm = (ruta.distance / 1000).toFixed(2);
+        const minutos = Math.max(1, Math.round(ruta.duration / 60));
+
+        if (barrerasCercanas.length > 0) {
+            infoBox.className = "small mt-2 alert alert-warning p-2 mb-0";
+            const detalle = barrerasCercanas
+                .map((b) => `• ${b.tipo_barrera} (${b.severidad}, ~${b.distancia}m)`)
+                .join("<br>");
+            infoBox.innerHTML = `<strong>${distanciaKm} km</strong> (~${minutos} min a pie)<br><strong>Barreras cerca de la ruta:</strong><br>${detalle}`;
+        } else {
+            infoBox.className = "small mt-2 alert alert-success p-2 mb-0";
+            infoBox.innerHTML = `<strong>${distanciaKm} km</strong> (~${minutos} min a pie)<br>Sin barreras reportadas cerca del trayecto.`;
+        }
+    } catch (err) {
+        console.error("Error calculando ruta:", err);
+        infoBox.className = "small mt-2 alert alert-danger p-2 mb-0";
+        infoBox.textContent = "Error al consultar el servicio de rutas de OpenStreetMap.";
+    }
+});
+
+document.getElementById("btn-limpiar-ruta").addEventListener("click", () => {
+    puntoOrigen = null;
+    puntoDestino = null;
+    objetivoClicRuta = "origen";
+    if (marcadorOrigen) mapa.removeLayer(marcadorOrigen);
+    if (marcadorDestino) mapa.removeLayer(marcadorDestino);
+    if (lineaRuta) mapa.removeLayer(lineaRuta);
+    marcadorOrigen = null;
+    marcadorDestino = null;
+    lineaRuta = null;
+    document.getElementById("texto-origen").textContent = "Clic en mapa";
+    document.getElementById("texto-destino").textContent = "Clic en mapa";
+    const infoBox = document.getElementById("info-ruta");
+    infoBox.className = "small mt-2 d-none";
+    infoBox.textContent = "";
+});
+
+async function cargarReportes() {
+    try {
+        const res = await fetch(`${API_URL}/reportes`);
+        const datos = await res.json();
+        reportesActuales = datos;
+
+        capaReportes.clearLayers();
+        const lista = document.getElementById("lista-reportes");
+        lista.innerHTML = "";
+        document.getElementById("contador-reportes").textContent = datos.length;
+
+        datos.forEach((r) => {
+            const marcador = L.circleMarker([r.latitud, r.longitud], {
+                radius: 7,
+                color: r.severidad === "alta" ? "#dc3545" : (r.severidad === "media" ? "#fd7e14" : "#0d6efd"),
+                fillOpacity: 0.8
+            }).bindPopup(`<b>${r.tipo_barrera}</b> (${r.severidad})<br>${r.descripcion}`);
+
+            capaReportes.addLayer(marcador);
+
+            const item = document.createElement("li");
+            item.className = "list-group-item px-0 py-1";
+            item.textContent = `${r.tipo_barrera} [${r.severidad}]: ${r.descripcion}`;
+            lista.appendChild(item);
+        });
+    } catch (err) {
+        console.error("Error cargando reportes:", err);
+    }
 }
 
 document.getElementById("form-reporte").addEventListener("submit", async (e) => {
